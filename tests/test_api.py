@@ -1652,3 +1652,30 @@ def test_linha_travada_sem_origem_vira_linha_normal(client):
     orf = next(l for l in ls if l["edt"] == "ORF")
     assert orf["fonte"] == "manual"
     assert client.delete(f"/api/linhas/{orf['id']}").status_code == 200
+
+
+def test_carga_de_centros_de_custo(client):
+    from app import lancar_centros_custo as lcc
+    from app.db import tx
+    entrar(client)
+    with tx() as c:
+        msgs = []
+        base = c.execute("SELECT * FROM projetos WHERE tipo='despesa' LIMIT 1").fetchone()
+        cols = [k for k in base.keys()]
+        for i, (cod, nome) in enumerate(lcc.LISTA):      # garante que todos os projetos da lista existam, com um troca de codigo
+            if not [p for p in c.execute("SELECT descricao FROM projetos WHERE tipo='despesa'") if lcc.chave(p[0]) == lcc.chave(nome)]:
+                novo = dict(base); novo["orcamento"] = f"T{i:03d}"; novo["descricao"] = nome; novo["centro_custo"] = ""; novo["n_projeto"] = ""
+                c.execute(f"INSERT INTO projetos ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [novo[k] for k in cols])
+        c.execute("UPDATE projetos SET centro_custo='' WHERE tipo='despesa'")
+        c.execute("UPDATE projetos SET centro_custo='0030000003007' WHERE descricao='DSS-ESR-RA-GESTAO OPERACIONAL DA ESR'")
+        assert lcc.executar(c, gravar=False, saida=msgs.append) == 0
+        assert c.execute("SELECT COUNT(*) FROM projetos WHERE centro_custo='0300000003007'").fetchone()[0] == 0      # conferencia nao grava
+        assert any("TROCA" in m for m in msgs)
+        assert lcc.executar(c, gravar=True, saida=msgs.append) == 0
+        got = {r[0]: r[1] for r in c.execute("SELECT descricao, centro_custo FROM projetos WHERE tipo='despesa' AND centro_custo<>''")}
+        assert len(got) >= 18 and got["DSS-ESR-RA-GESTAO OPERACIONAL DA ESR"] == "0300000003007"
+        # nome inexistente: nao grava nada
+        c.execute("UPDATE projetos SET descricao='OUTRO NOME' WHERE descricao='DSS-ESR-RA-GROWTH'")
+        c.execute("UPDATE projetos SET centro_custo='' WHERE tipo='despesa'")
+        assert lcc.executar(c, gravar=True, saida=msgs.append) == 1
+        assert c.execute("SELECT COUNT(*) FROM projetos WHERE centro_custo<>''").fetchone()[0] == 0
