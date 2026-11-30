@@ -1667,13 +1667,13 @@ def test_carga_de_centros_de_custo(client):
                 novo = dict(base); novo["orcamento"] = f"T{i:03d}"; novo["descricao"] = nome; novo["centro_custo"] = ""; novo["n_projeto"] = ""
                 c.execute(f"INSERT INTO projetos ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", [novo[k] for k in cols])
         c.execute("UPDATE projetos SET centro_custo='' WHERE tipo='despesa'")
-        c.execute("UPDATE projetos SET centro_custo='0030000003007' WHERE descricao='DSS-ESR-RA-GESTAO OPERACIONAL DA ESR'")
+        c.execute("UPDATE projetos SET centro_custo='0030000003099' WHERE descricao='DSS-ESR-RA-GESTAO OPERACIONAL DA ESR'")
         assert lcc.executar(c, gravar=False, saida=msgs.append) == 0
-        assert c.execute("SELECT COUNT(*) FROM projetos WHERE centro_custo='0300000003007'").fetchone()[0] == 0      # conferencia nao grava
+        assert c.execute("SELECT COUNT(*) FROM projetos WHERE centro_custo='0030000003007'").fetchone()[0] == 0      # conferencia nao grava
         assert any("TROCA" in m for m in msgs)
         assert lcc.executar(c, gravar=True, saida=msgs.append) == 0
         got = {r[0]: r[1] for r in c.execute("SELECT descricao, centro_custo FROM projetos WHERE tipo='despesa' AND centro_custo<>''")}
-        assert len(got) >= 18 and got["DSS-ESR-RA-GESTAO OPERACIONAL DA ESR"] == "0300000003007"
+        assert len(got) >= 18 and got["DSS-ESR-RA-GESTAO OPERACIONAL DA ESR"] == "0030000003007"
         # nome inexistente: nao grava nada
         c.execute("UPDATE projetos SET descricao='OUTRO NOME' WHERE descricao='DSS-ESR-RA-GROWTH'")
         c.execute("UPDATE projetos SET centro_custo='' WHERE tipo='despesa'")

@@ -1,4 +1,4 @@
-"""Informa o centro de custo do PCO nos projetos do plano, conforme a lista enviada pelo PMO (30/11/2026).
+"""Informa o centro de custo do PCO nos projetos do plano, conforme a lista enviada pelo PMO (30/11/2026), com os 5 codigos que divergiam ajustados ao cadastro do Protheus (Saldo por Periodo DSS3).
 
 Uso (na VPS):  docker compose exec app python -m app.lancar_centros_custo            (confere e mostra o que mudaria)
                docker compose exec app python -m app.lancar_centros_custo --gravar   (grava)
@@ -22,20 +22,20 @@ LISTA = [
     ("0030000003018", "DSS-ESR-RA-GACAD"),
     ("0030000003010", "DSS-ESR-RA-GESTAO DE TERCEIROS"),
     ("0200000000601", "DSS-ESR-ASSOCIACAO-GESTAO OPERACIONAL DE VENDAS DAS UNIDADES"),
-    ("0100000000378", "DSS-ESR-FOMENTO-GESTAO DAS VAGAS CG"),
-    ("0200000002651", "DSS-ESR-RA-INFOVIA ESTADUAIS NORTE"),
+    ("0020000000378", "DSS-ESR-FOMENTO-GESTAO DAS VAGAS CG"),
+    ("0030000002651", "DSS-ESR-RA-INFOVIA ESTADUAIS NORTE"),
     ("0200000002882", "DSS-ESR-ASSOCIACAO-HACKER DO BEM-PESSOAL"),
     ("0000000000629", "DSS-ESR-FOMENTO-ACOES-INTERNACIONAIS"),
     ("0020000001063", "DSS-ESR-FOMENTO-PESSOAL"),
-    ("0300000003007", "DSS-ESR-RA-GESTAO OPERACIONAL DA ESR"),
+    ("0030000003007", "DSS-ESR-RA-GESTAO OPERACIONAL DA ESR"),
     ("0030000003017", "DSS-ESR-RA-PESSOAL"),
     ("0200000001044", "DSS-ESR-ASSOCIACAO-GROWTH"),
     ("0030000003009", "DSS-ESR-RA-GROWTH"),
     ("0020000002902", "DSS-ESR-FOMENTO-COMPUTACAO PESSOAL E LICENCA DE SOFTWARE"),
-    ("0200000000888", "DSS-ESR-FOMENTO-GESTAO DE TI DA ESR"),
+    ("0020000000888", "DSS-ESR-FOMENTO-GESTAO DE TI DA ESR"),
     ("0000000000632", "DSS-ESR-RA- GTIC EVOLUCOES SISTEMICAS"),
     ("0000000000631", "DSS-ESR-RA-APLICATIVO ESR"),
-    ("0300000003008", "DSS-ESR-RA-SUSTENTACAO TI"),
+    ("0030000003008", "DSS-ESR-RA-SUSTENTACAO TI"),
 ]
 
 
