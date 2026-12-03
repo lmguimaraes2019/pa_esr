@@ -8,7 +8,8 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from . import config, po
-from .api import _conn, exige_pmo
+from fastapi.responses import Response
+from .api import _conn, exige_pmo, proprios, usuario_liberado
 from .api_referencias import _grades, _ler_po, _processar
 from .db import audit, tx
 
@@ -72,3 +73,33 @@ def aplicar(u: dict = Depends(exige_pmo)):
         criados = po.aplicar_vinculos(c)
         audit(c, u["login"], "aplicou vínculos do PO", detalhe=f"{len(criados)} vínculos criados")
     return {"criados": [{"orcamento": o, "ro": r} for o, r in criados]}
+
+
+@router.get("/alinhamento")
+def alinhamento(_: dict = Depends(exige_pmo), c: sqlite3.Connection = Depends(_conn)):
+    """Visão dos líderes do PO: Diretriz > RE > RO com os orçamentos e as entregas ligados a cada RO."""
+    return po.alinhamento(c)
+
+
+@router.get("/vinculos/modelo")
+def modelo_vinculos(u: dict = Depends(usuario_liberado), c: sqlite3.Connection = Depends(_conn)):
+    """Planilha simples para o gestor ligar seus projetos e entregas aos ROs do PO."""
+    dados = po.modelo_vinculos(c, sorted(proprios(c, u)))
+    return Response(dados, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="vinculos_estrategicos.xlsx"'})
+
+
+@router.post("/vinculos/importar")
+async def importar_vinculos(simular: bool = True, arquivo: UploadFile = File(...), u: dict = Depends(usuario_liberado)):
+    """Lê a planilha de vínculos de volta. Cada gestor só altera os projetos que enxerga."""
+    nome, dados = arquivo.filename or "vinculos.xlsx", await arquivo.read()
+    linhas = po.ler_vinculos(_grades(nome, dados))
+    if not linhas:
+        raise HTTPException(422, "Não reconheci a planilha de vínculos. Use o modelo baixado do app (aba 'Vínculos').")
+    with tx() as c:
+        r = po.aplicar_vinculos_planilha(c, linhas, set(proprios(c, u)), gravar=not simular)
+        if not simular:
+            if r["erros"]:
+                raise HTTPException(422, "Há erros. Corrija e confira de novo antes de gravar:\n" + "\n".join(r["erros"][:10]))
+            audit(c, u["login"], "importou vínculos estratégicos", detalhe=f"{r['projetos_alterados']} projetos, {r['entregas_alteradas']} entregas")
+    return {**r, "simulacao": simular}

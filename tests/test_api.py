@@ -1807,3 +1807,39 @@ def test_aba_alinhamento_estrategico(client):
     assert ros and ros[0][5] == orc and ros[0][12] == "PO"
     assert any(l[2] == "7.1.2" and l[12] == "Sem orçamento vinculado" for l in linhas if len(l) > 12) or any("Sem orçamento vinculado" in str(l) for l in linhas)
     assert len(wb["Alinhamento estratégico"]._images) == 1
+
+
+def test_alinhamento_estrategico_e_planilha_de_vinculos(client):
+    import io
+    import openpyxl
+    entrar(client)
+    orc = next(p for p in client.get("/api/projetos").json() if p["tipo"] == "despesa")["orcamento"]
+    client.patch(f"/api/projetos/{orc}", json={"centro_custo": "0030000099001"})
+    client.post("/api/po/importar?simular=false", files=[("arquivos", ("po.xlsx", _planilha_po()))])
+    a = client.get("/api/po/alinhamento").json()
+    assert a["po_carregado"] and a["kpis"]["ros"] >= 2
+    ro1 = next(r for d in a["diretrizes"] for e in d["res"] for r in e["ros"] if r["codigo"] == "7.1.1")
+    assert ro1["status"] == "com_orcamento" and ro1["orcamentos"][0]["orcamento"] == orc and ro1["orcamentos"][0]["vinculo"] == "po"
+    ro2 = next(r for d in a["diretrizes"] for e in d["res"] for r in e["ros"] if r["codigo"] == "7.1.2")
+    assert ro2["status"] == "sem_orcamento"
+    # planilha de vínculos: baixa, preenche o RO 7.1.2 no projeto e reenvia
+    r = client.get("/api/po/vinculos/modelo")
+    assert r.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(r.content))
+    assert "ROs do PO" in wb.sheetnames
+    ws = wb["Vínculos"]
+    linha = next(i for i in range(5, ws.max_row + 1) if ws.cell(i, 1).value == orc and ws.cell(i, 3).value == "Projeto")
+    ws.cell(linha, 7).value = "7.1.2"
+    b = io.BytesIO()
+    wb.save(b)
+    sim = client.post("/api/po/vinculos/importar?simular=true", files={"arquivo": ("v.xlsx", b.getvalue())}).json()
+    assert sim["projetos_alterados"] == 1 and sim["mudancas"][0]["entra"] == ["7.1.2"] and not sim["erros"]
+    assert client.post("/api/po/vinculos/importar?simular=false", files={"arquivo": ("v.xlsx", b.getvalue())}).status_code == 200
+    ro2 = next(r for d in client.get("/api/po/alinhamento").json()["diretrizes"] for e in d["res"] for r in e["ros"] if r["codigo"] == "7.1.2")
+    assert ro2["status"] == "com_orcamento" and ro2["orcamentos"][0]["vinculo"] == "app"
+    # RO inexistente é recusado
+    ws.cell(linha, 7).value = "9.9.9"
+    b = io.BytesIO()
+    wb.save(b)
+    assert client.post("/api/po/vinculos/importar?simular=true", files={"arquivo": ("v.xlsx", b.getvalue())}).json()["erros"]
+    assert client.post("/api/po/vinculos/importar?simular=false", files={"arquivo": ("v.xlsx", b.getvalue())}).status_code == 422

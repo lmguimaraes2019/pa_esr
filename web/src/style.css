@@ -603,3 +603,23 @@ label.est-gtit input{width:auto;flex:none}
 .tab.clic.pa tr.proj td{border-top:1px solid #F0F2F6}
 .tab.clic.pa tfoot td{background:#fff;border-top:2px solid var(--azul);color:var(--azul)}
 @media (max-width:900px){.plano-resumo{grid-template-columns:1fr}}
+
+/* Alinhamento estratégico (visão dos líderes do PO) */
+.al-grid{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:860px){.al-grid{grid-template-columns:minmax(0,1fr)}}
+.al-lado{position:sticky;top:8px;margin:0}
+.al-lab{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;font-weight:700;color:var(--mudo);margin-bottom:8px}
+.al-bar{display:grid;grid-template-columns:34px 1fr 42px;gap:6px;align-items:center;width:100%;background:none;border:0;padding:3px 4px;text-align:left;cursor:pointer;border-radius:4px}
+.al-bar.on{background:var(--ref)}.al-bar .t{font-weight:700;font-size:.8rem}.al-bar .n{font-size:.75rem;text-align:right;color:var(--mudo)}
+.al-trilha{display:block;height:12px;background:var(--ref);border-radius:3px;overflow:hidden}.al-trilha span{display:block;height:100%;background:var(--azul)}
+.al-filtros{margin:0 0 12px;display:flex;flex-direction:column;gap:10px}.al-filtros input[type=search]{width:100%;padding:8px 10px}
+.al-dir h3{margin:18px 0 2px}.al-re{margin:10px 0 18px}.al-re h4{margin:10px 0 2px;font-size:.95rem}
+.al-ro{background:var(--card);border:1px solid var(--bd);border-radius:8px;margin:6px 0;border-left:4px solid var(--cinza-claro)}
+.al-ro.com_orcamento{border-left-color:var(--azul)}.al-ro.so_declarado{border-left-color:var(--laranja)}
+.al-ro-h{width:100%;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;text-align:left;background:none;border:0;padding:10px 12px;cursor:pointer}
+.al-id{font-weight:800;color:var(--azul);font-variant-numeric:tabular-nums}.al-en{overflow-wrap:anywhere}
+.al-meta{grid-column:2;display:flex;flex-wrap:wrap;gap:6px}
+.al-det{padding:4px 14px 14px;border-top:1px dashed var(--bd)}.al-det dl{display:grid;grid-template-columns:130px minmax(0,1fr);gap:4px 12px;margin:8px 0}
+.al-det dt{color:var(--mudo);font-size:.8rem}.al-det dd{margin:0;overflow-wrap:anywhere;white-space:pre-line}.al-det h4{margin:14px 0 4px}
+.al-ent{margin:4px 0;padding-left:18px}.chip.al-sem_orcamento{background:#f6e7e7;color:#8a2b2b}.chip.al-so_declarado{background:#fdf1d8;color:#7a4b00}.chip.al-com_orcamento{background:#e6eefc;color:#1d4a9c}
+.chip.on{background:var(--azul);color:#fff}

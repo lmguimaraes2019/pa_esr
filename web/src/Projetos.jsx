@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api, fmt } from "./api.js";
 import OutrosProjetos from "./OutrosProjetos.jsx";
+import { VinculosPlanilha } from "./Alinhamento.jsx";
 import { Delta, pct, Selo, Passos, FINALIDADES, nomeFinalidade, classeFinalidade, FiltroGerencia, celPrevisao, fmtV, semValor } from "./ui.jsx";
 
 export function NovoOrcamento({ listas, onCriar, onFechar, tipoFixo }) {
@@ -76,6 +77,7 @@ function LancamentoPCO({ ps, abrir }) {
 
 export default function Projetos({ abrir, semEntregas, semFonte, limparFiltro }) {
   const [todos, setPs] = useState(null);
+  const [vinc, setVinc] = useState(false);
   const [fFin, setFFin] = useState("");
   const [fGer, setFGer] = useState("");
   const [erro, setErro] = useState("");
@@ -152,8 +154,9 @@ export default function Projetos({ abrir, semEntregas, semFonte, limparFiltro })
     <>
       <div className="cab"><div><h2>PA 2027 por projeto</h2>
         <p className="mudo">Abra um projeto para ver o que foi aprovado e executado em 2026 e ajustar o plano de 2027. Os projetos são centros de custo; as receitas ficam na página Receitas.</p></div>
-        <div className="acoes"><a className="botao" href="/api/export/orcamento">Exportar planilha</a><button type="button" onClick={() => { setAbertos(Object.fromEntries(chavesGer.map((k) => [k, true]))); setFechado({}); }}>Expandir tudo</button><button type="button" onClick={() => setAbertos({})}>Recolher gerências</button><button type="button" onClick={() => { setAbertos(Object.fromEntries(chavesGer.map((k) => [k, true]))); setFechado(Object.fromEntries(chavesOrigem.map((k) => [k, true]))); }}>Recolher origens</button></div>
+        <div className="acoes"><a className="botao" href="/api/export/orcamento">Exportar planilha</a><button type="button" onClick={() => setVinc(!vinc)}>Vínculos estratégicos</button><button type="button" onClick={() => { setAbertos(Object.fromEntries(chavesGer.map((k) => [k, true]))); setFechado({}); }}>Expandir tudo</button><button type="button" onClick={() => setAbertos({})}>Recolher gerências</button><button type="button" onClick={() => { setAbertos(Object.fromEntries(chavesGer.map((k) => [k, true]))); setFechado(Object.fromEntries(chavesOrigem.map((k) => [k, true]))); }}>Recolher origens</button></div>
         {listas && <button className="destaque" onClick={() => setNovo(true)}>+ Novo orçamento</button>}</div>
+      {vinc && <VinculosPlanilha onFeito={() => setVinc(false)} />}
       <Passos ativo={aba} onMudar={setAba} itens={[["despesas", "Planejamento de despesas"], ["pco", "Para lançar no PCO"]]} />
       {aba === "pco" ? <LancamentoPCO ps={todos} abrir={abrir} /> : <>
       {novo && listas && <NovoOrcamento listas={listas} onFechar={() => setNovo(false)} onCriar={async (b) => { const r = await api("/projetos", { method: "POST", body: b }); abrir(r.orcamento); }} />}

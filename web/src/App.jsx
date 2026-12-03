@@ -13,6 +13,7 @@ import Exposicao from "./Exposicao.jsx";
 import Relatorios from "./Relatorios.jsx";
 import { Premissas, Usuarios, Auditoria, Realizado, Referencias } from "./Admin.jsx";
 import { ValidacaoPO } from "./ValidacaoPO.jsx";
+import { Alinhamento } from "./Alinhamento.jsx";
 
 export default function App() {
   const [user, setUser] = useState(undefined);
@@ -36,7 +37,7 @@ export default function App() {
   const ETAPAS = [["projetos", "Despesas"], ["receitas", "Receitas"], ["viagens", "Viagens"], ["eventos", "Eventos"], ["headcount", "Headcount"], ["exposicao", "Exposição ao dólar"], ["execucao", "Execução 2026"]];
   const emPlano = ETAPAS.some(([k]) => k === aba);
   const emAdmin = ADMIN.some(([k]) => k === aba);
-  const abas = [["resumo", "Meu planejamento", aba === "resumo"], ["projetos", "Plano 2027", emPlano], ["relatorios", "Relatórios", aba === "relatorios"], ...(admin ? [["admin", "Administração", emAdmin]] : [])];
+  const abas = [["resumo", "Meu planejamento", aba === "resumo"], ["projetos", "Plano 2027", emPlano], ["relatorios", "Relatórios", aba === "relatorios"], ...((admin || user.cargo === "pmo") ? [["alinhamento", "Alinhamento estratégico", aba === "alinhamento"]] : []), ...(admin ? [["admin", "Administração", emAdmin]] : [])];
   const pend = (k) => (plano ? ({ viagens: plano.etapas.viagens.pendentes, eventos: plano.etapas.eventos.pendentes, headcount: plano.etapas.headcount.pendentes }[k] || 0) : 0);
   const ir = (a, p = null, filtro = false) => { setAba(a); setProj(p); setSoEntregas(filtro); window.scrollTo(0, 0); };
 
@@ -59,6 +60,7 @@ export default function App() {
           ? <Projeto orcamento={proj} admin={admin} pmo={admin || user.cargo === "pmo"} voltar={() => setProj(null)} irViagens={() => ir("viagens")} irEtapa={(k) => ir(k)} irProjeto={(o) => ir("projetos", o)} />
           : <Projetos abrir={setProj} semEntregas={soEntregas === "entregas" && plano ? plano.projetos.filter((p) => p.entregas.pendentes > 0).map((p) => p.orcamento) : null} semFonte={soEntregas === "financiamento" && plano ? plano.projetos.filter((p) => p.financiamento.pendentes > 0).map((p) => p.orcamento) : null} limparFiltro={() => setSoEntregas(false)} />)}
         {aba === "relatorios" && <Relatorios pmo={admin || user.cargo === "pmo"} irProjeto={(o) => ir("projetos", o)} />}
+        {(admin || user.cargo === "pmo") && aba === "alinhamento" && <Alinhamento irProjeto={(o) => ir("projetos", o)} />}
         {aba === "receitas" && <Receitas admin={admin} irProjeto={(o) => ir("projetos", o)} />}
         {aba === "eventos" && <Eventos irProjeto={(o) => ir("projetos", o)} />}
         {aba === "exposicao" && <Exposicao irProjeto={(o) => ir("projetos", o)} />}

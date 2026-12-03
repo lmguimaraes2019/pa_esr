@@ -203,3 +203,238 @@ def aplicar_vinculos(c: sqlite3.Connection) -> list[tuple[str, str]]:
             c.execute("INSERT INTO projeto_estrategia (orcamento, estrategia_id) VALUES (?,?)", (p["orcamento"], eid))
             criados.append((p["orcamento"], b["ro"]))
     return criados
+
+
+# ---------------------------------------------------------------- visão estratégica (líderes do PO)
+
+def _orc_info(p: dict, gerencias: dict[str, str]) -> dict:
+    return {"orcamento": p["orcamento"], "projeto": p["descricao"], "gerente": p["gerente"], "gerencia": gerencias.get(p["orcamento"], ""),
+            "origem": fontes.origem_diretriz(p["origem"], bool(p["asrnp_conv"])), "centro_custo": p["centro_custo"] or "",
+            "situacao": "extinto" if p["extinto"] else "contingenciado" if p["contingenciado"] else "ativo",
+            "plano": None if (p["contingenciado"] or p["extinto"]) else round(p["plano"], 2)}
+
+
+def alinhamento(c: sqlite3.Connection) -> dict:
+    """Diretriz > RE > RO com os orçamentos (do app e declarados no PO) e as entregas ligadas a cada RO. Valores distintos por orçamento:
+    o mesmo orçamento pode servir a vários ROs, então os totais de RE e de diretriz não somam duas vezes."""
+    from .api import gerencia_dos_projetos
+    num = estrategia.numero
+    cat = estrategia.arvore(c)
+    por_id = {x["id"]: x for x in cat}
+    projs = {p["orcamento"]: p for p in projetos_app(c)}
+    ger = gerencia_dos_projetos(c)
+    por_cc = {chave_cc(p["centro_custo"]): p["orcamento"] for p in projs.values() if p["centro_custo"]}
+    app: dict[tuple, set] = {}
+    for o, eid in c.execute("SELECT orcamento, estrategia_id FROM projeto_estrategia"):
+        x = por_id.get(eid)
+        if x and x["tipo"] in ("po", "re", "diretriz"):
+            app.setdefault((x["tipo"], num(x["codigo"])), set()).add(o)
+    ent: dict[str, list] = {}
+    for r in c.execute("""SELECT x.estrategia_id, e.id, e.descricao, e.mes, e.orcamento, e.kpi, e.meta FROM entrega_estrategia x JOIN entregas e ON e.id=x.entrega_id ORDER BY e.mes, e.id"""):
+        x = por_id.get(r["estrategia_id"])
+        if x and x["tipo"] == "po":
+            ent.setdefault(num(x["codigo"]), []).append({"id": r["id"], "descricao": r["descricao"], "mes": r["mes"], "orcamento": r["orcamento"], "kpi": r["kpi"], "meta": r["meta"]})
+    blocos: dict[str, list] = {}
+    for b in c.execute("SELECT * FROM po_orcamentos ORDER BY ro, bloco"):
+        blocos.setdefault(b["ro"], []).append(dict(b))
+    cg = {num(x["codigo"]): x for x in cat if x["tipo"] == "cg"}
+    dirs = {num(x["codigo"]): x for x in cat if x["tipo"] == "diretriz"}
+    res = {num(x["codigo"]): x for x in cat if x["tipo"] == "re"}
+
+    ros_por_re: dict[str, list] = {}
+    for x in (y for y in cat if y["tipo"] == "po"):
+        ro = num(x["codigo"])
+        orcs = {}
+        for o in app.get(("po", ro), set()):
+            orcs[o] = "app"
+        for b in blocos.get(ro, []):
+            o = por_cc.get(chave_cc(b["cc_codigo"])) if b["cc_codigo"] else None
+            if o:
+                orcs[o] = "ambos" if orcs.get(o) == "app" else orcs.get(o, "po")
+        ind = cg.get(num(x["indicador"])) if num(x["indicador"]) else None
+        item = {"codigo": ro, "descricao": x["descricao"], "objetivo": x["objetivo"], "meta": x["meta"], "conclusao": x["conclusao"], "responsavel": x["responsavel"],
+                "indicador": f"{num(ind['codigo'])}. {ind['descricao']}" if ind else (x["indicador"] or ""), "fomento": x["fomento"],
+                "blocos": [{k: b[k] for k in ("bloco", "origem", "financiador", "termo_aditivo", "situacao", "programa", "cc_papel", "cc_codigo")} for b in blocos.get(ro, [])],
+                "orcamentos": [{**_orc_info(projs[o], ger), "vinculo": v} for o, v in sorted(orcs.items()) if o in projs and not projs[o]["extinto"]],
+                "entregas": ent.get(ro, [])}
+        item["sem_cc"] = sum(1 for b in item["blocos"] if not b["cc_codigo"])
+        item["status"] = "com_orcamento" if item["orcamentos"] else "so_declarado" if item["blocos"] else "sem_orcamento"
+        ros_por_re.setdefault(".".join(ro.split(".")[:2]), []).append(item)
+
+    def valor(orcs: dict) -> float:
+        return round(sum(v or 0 for v in orcs.values()), 2)
+    saida, todos = [], {}
+    for dcod in sorted(dirs, key=lambda k: int(k)):
+        res_d = []
+        dorcs: dict[str, float | None] = {}
+        for rcod in sorted((k for k in res if k.split(".")[0] == dcod), key=lambda k: int(k.split(".")[1])):
+            ros = sorted(ros_por_re.get(rcod, []), key=lambda i: int(i["codigo"].split(".")[2]))
+            orcs = {o["orcamento"]: o["plano"] for r in ros for o in r["orcamentos"]}
+            res_d.append({"codigo": rcod, "descricao": res[rcod]["descricao"], "lider": res[rcod]["lider"], "ros": ros,
+                          "orcamentos_re": [_orc_info(projs[o], ger) for o in sorted(app.get(("re", rcod), set())) if o in projs and not projs[o]["extinto"]],
+                          "n_ros": len(ros), "n_com_orcamento": sum(1 for r in ros if r["orcamentos"]), "n_entregas": sum(len(r["entregas"]) for r in ros),
+                          "n_orcamentos": len(orcs), "valor": valor(orcs)})
+            dorcs.update(orcs)
+        todos.update(dorcs)
+        saida.append({"codigo": dcod, "descricao": dirs[dcod]["descricao"], "res": res_d, "n_ros": sum(r["n_ros"] for r in res_d),
+                      "n_com_orcamento": sum(r["n_com_orcamento"] for r in res_d), "n_orcamentos": len(dorcs), "valor": valor(dorcs)})
+    todos_ros = [r for d in saida for re_ in d["res"] for r in re_["ros"]]
+    ligados = set(todos)
+    sem_ro = sorted(o for o, p in projs.items() if o not in ligados and not p["extinto"] and not p["fora_contabilidade"] and p["tipo"] == "despesa" and (p["plano"] > 0.005 or p["contingenciado"]))
+    return {"diretrizes": saida, "po_carregado": bool(blocos),
+            "kpis": {"ros": len(todos_ros), "ros_com_orcamento": sum(1 for r in todos_ros if r["orcamentos"]), "ros_so_declarado": sum(1 for r in todos_ros if r["status"] == "so_declarado"),
+                     "ros_sem_orcamento": sum(1 for r in todos_ros if not r["orcamentos"] and not r["blocos"]), "ros_com_entregas": sum(1 for r in todos_ros if r["entregas"]),
+                     "orcamentos_ligados": len(ligados), "valor_ligado": valor(todos),
+                     "orcamentos_sem_ro": len(sem_ro), "valor_sem_ro": round(sum(projs[o]["plano"] for o in sem_ro if not projs[o]["contingenciado"]), 2)},
+            "sem_ro": [_orc_info(projs[o], ger) for o in sem_ro]}
+
+
+# ---------------------------------------------------------------- planilha simples para os gestores fazerem os vínculos
+
+def modelo_vinculos(c: sqlite3.Connection, orcamentos: list[str]) -> bytes:
+    """Planilha para os gestores indicarem, por projeto e por entrega, a que ROs do PO estão ligados. Volta pelo importador."""
+    import io
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation  # noqa: F401
+    num = estrategia.numero
+    cat = estrategia.arvore(c)
+    por_id = {x["id"]: x for x in cat}
+    ros = [x for x in cat if x["tipo"] == "po"]
+    projs = {p["orcamento"]: p for p in projetos_app(c)}
+    app: dict[str, set] = {}
+    ent_ros: dict[int, set] = {}
+    for o, eid in c.execute("SELECT orcamento, estrategia_id FROM projeto_estrategia"):
+        if por_id.get(eid, {"tipo": ""})["tipo"] == "po":
+            app.setdefault(o, set()).add(num(por_id[eid]["codigo"]))
+    for en, eid in c.execute("SELECT entrega_id, estrategia_id FROM entrega_estrategia"):
+        if por_id.get(eid, {"tipo": ""})["tipo"] == "po":
+            ent_ros.setdefault(en, set()).add(num(por_id[eid]["codigo"]))
+    po_por_cc: dict[str, set] = {}
+    for b in c.execute("SELECT ro, cc_codigo FROM po_orcamentos WHERE cc_codigo<>''"):
+        po_por_cc.setdefault(chave_cc(b["cc_codigo"]), set()).add(b["ro"])
+    ordem = lambda s: tuple(int(n) for n in s.split("."))      # noqa: E731
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Vínculos"
+    azul, verde = PatternFill("solid", fgColor="1F3A5F"), PatternFill("solid", fgColor="FFF4CC")
+    ws["A1"] = "Vínculos estratégicos: projetos e entregas com os ROs do PO 2027"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A2"] = ("Preencha só a coluna amarela, com os códigos dos ROs separados por ponto e vírgula (ex.: 7.1.1; 7.1.3). Consulte a aba 'ROs do PO'. "
+                "A linha do projeto liga o orçamento; as linhas de entrega ligam cada entrega. Não altere as colunas A e B. Depois, envie a planilha de volta no app (Alinhamento estratégico).")
+    ws["A2"].alignment = Alignment(wrap_text=True, vertical="top")
+    ws.merge_cells("A2:H2")
+    ws.row_dimensions[2].height = 48
+    cab = ["Orçamento", "ID da entrega", "Nível", "Projeto / entrega", "Gerente", "Origem", "ROs do PO (preencher)", "Sugestão do PO pelo centro de custo"]
+    for j, t in enumerate(cab, 1):
+        x = ws.cell(row=4, column=j, value=t)
+        x.font, x.fill = Font(bold=True, color="FFFFFF"), azul
+        x.alignment = Alignment(wrap_text=True, vertical="center")
+    r = 4
+    for o in sorted(orcamentos):
+        p = projs.get(o)
+        if not p or p["extinto"]:
+            continue
+        sug = "; ".join(sorted(po_por_cc.get(chave_cc(p["centro_custo"]), set()), key=ordem)) if p["centro_custo"] else ""
+        r += 1
+        for j, v in enumerate([o, "", "Projeto", p["descricao"], p["gerente"], fontes.origem_diretriz(p["origem"], bool(p["asrnp_conv"])),
+                               "; ".join(sorted(app.get(o, set()), key=ordem)), sug], 1):
+            ws.cell(row=r, column=j, value=v)
+        for j in range(1, 9):
+            ws.cell(row=r, column=j).font = Font(bold=True)
+        ws.cell(row=r, column=7).fill = verde
+        for e in c.execute("SELECT id, descricao, mes FROM entregas WHERE orcamento=? ORDER BY ordem, id", (o,)):
+            r += 1
+            for j, v in enumerate([o, e["id"], "Entrega", "   " + e["descricao"], "", "", "; ".join(sorted(ent_ros.get(e["id"], set()), key=ordem)), ""], 1):
+                ws.cell(row=r, column=j, value=v)
+            ws.cell(row=r, column=7).fill = verde
+    for col, w in zip("ABCDEFGH", (11, 11, 10, 60, 24, 26, 30, 30)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "E5"
+    ws2 = wb.create_sheet("ROs do PO")
+    for j, t in enumerate(["RO", "RE", "Diretriz", "Enunciado", "Responsável", "Indicador do CG", "Conclusão"], 1):
+        x = ws2.cell(row=1, column=j, value=t)
+        x.font, x.fill = Font(bold=True, color="FFFFFF"), azul
+    dirs = {num(x["codigo"]): x["descricao"] for x in cat if x["tipo"] == "diretriz"}
+    for i, x in enumerate(sorted(ros, key=lambda y: ordem(num(y["codigo"]))), 2):
+        n = num(x["codigo"])
+        for j, v in enumerate([n, ".".join(n.split(".")[:2]), dirs.get(n.split(".")[0], n.split(".")[0]), x["descricao"], x["responsavel"], x["indicador"], x["conclusao"]], 1):
+            ws2.cell(row=i, column=j, value=v).alignment = Alignment(wrap_text=True, vertical="top")
+    for col, w in zip("ABCDEFG", (9, 8, 36, 80, 16, 14, 11)):
+        ws2.column_dimensions[col].width = w
+    ws2.freeze_panes = "A2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def ler_vinculos(grades: list[list[list]]) -> list[dict]:
+    """Linhas da planilha de vínculos: {linha, orcamento, entrega (id ou None), ros (lista de códigos)}."""
+    g = next((x for x in grades if any(_n(c) == "orcamento" for l in x[:6] for c in l)), None)
+    if g is None:
+        return []
+    h = next(i for i, l in enumerate(g) if any(_n(c) == "orcamento" for c in l))
+    cab = [_n(x) for x in g[h]]
+    col = lambda n: next((i for i, c in enumerate(cab) if c.startswith(n)), None)
+    io_, ie, ir = col("orcamento"), col("iddaentrega"), col("rosdopo")
+    if io_ is None or ir is None:
+        return []
+    saida = []
+    for k, l in enumerate(g[h + 1:], h + 2):
+        o = _txt(l[io_]) if io_ < len(l) else ""
+        if not o:
+            continue
+        eid = l[ie] if ie is not None and ie < len(l) else None
+        try:
+            eid = int(eid) if eid not in (None, "") else None
+        except (TypeError, ValueError):
+            eid = None
+        bruto = str(l[ir] or "") if ir < len(l) else ""
+        saida.append({"linha": k, "orcamento": o, "entrega": eid, "ros": [t for t in re.split(r"[;,\s]+", bruto) if t]})
+    return saida
+
+
+def aplicar_vinculos_planilha(c: sqlite3.Connection, linhas: list[dict], permitidos: set[str], gravar: bool) -> dict:
+    """Atualiza os vínculos com ROs (só os de tipo RO; diretriz, RE e CG ficam como estão). Linha do projeto vale pelo projeto, linha de entrega pela entrega."""
+    cat = {estrategia.numero(x["codigo"]): x["id"] for x in c.execute("SELECT id, codigo FROM estrategia WHERE tipo='po'")}
+    ids_po = set(cat.values())
+    erros, mudancas, n_proj, n_ent = [], [], 0, 0
+    for l in linhas:
+        if l["orcamento"] not in permitidos:
+            erros.append(f"Linha {l['linha']}: você não tem acesso ao orçamento {l['orcamento']}.")
+            continue
+        ruins = [t for t in l["ros"] if estrategia.numero(t) not in cat or estrategia.numero(t) != t.strip()]
+        if ruins:
+            erros.append(f"Linha {l['linha']}: RO desconhecido: {', '.join(ruins)}.")
+            continue
+        novos = {cat[estrategia.numero(t)] for t in l["ros"]}
+        if l["entrega"] is None:
+            atual = {r[0] for r in c.execute("SELECT estrategia_id FROM projeto_estrategia WHERE orcamento=?", (l["orcamento"],))} & ids_po
+            if atual == novos:
+                continue
+            n_proj += 1
+            mudancas.append({"linha": l["linha"], "orcamento": l["orcamento"], "nivel": "projeto", "entra": sorted(_cod(c, novos - atual)), "sai": sorted(_cod(c, atual - novos))})
+            if gravar:
+                for i in atual - novos:
+                    c.execute("DELETE FROM projeto_estrategia WHERE orcamento=? AND estrategia_id=?", (l["orcamento"], i))
+                for i in novos - atual:
+                    c.execute("INSERT INTO projeto_estrategia (orcamento, estrategia_id) VALUES (?,?)", (l["orcamento"], i))
+        else:
+            if not c.execute("SELECT 1 FROM entregas WHERE id=? AND orcamento=?", (l["entrega"], l["orcamento"])).fetchone():
+                erros.append(f"Linha {l['linha']}: a entrega {l['entrega']} não pertence ao orçamento {l['orcamento']}.")
+                continue
+            atual = {r[0] for r in c.execute("SELECT estrategia_id FROM entrega_estrategia WHERE entrega_id=?", (l["entrega"],))} & ids_po
+            if atual == novos:
+                continue
+            n_ent += 1
+            mudancas.append({"linha": l["linha"], "orcamento": l["orcamento"], "nivel": f"entrega {l['entrega']}", "entra": sorted(_cod(c, novos - atual)), "sai": sorted(_cod(c, atual - novos))})
+            if gravar:
+                for i in atual - novos:
+                    c.execute("DELETE FROM entrega_estrategia WHERE entrega_id=? AND estrategia_id=?", (l["entrega"], i))
+                for i in novos - atual:
+                    c.execute("INSERT INTO entrega_estrategia (entrega_id, estrategia_id) VALUES (?,?)", (l["entrega"], i))
+    return {"linhas": len(linhas), "projetos_alterados": n_proj, "entregas_alteradas": n_ent, "mudancas": mudancas[:200], "erros": erros[:100]}
+
+
+def _cod(c: sqlite3.Connection, ids: set[int]) -> list[str]:
+    return [estrategia.numero(r[0]) for i in ids for r in c.execute("SELECT codigo FROM estrategia WHERE id=?", (i,))]
