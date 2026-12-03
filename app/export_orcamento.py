@@ -237,16 +237,17 @@ def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, i
         r += 1
     else:
         fim_info = fim
-    _larguras(ws, [12, 12, 48, 20, 22, 11, 22, 16, 22, 15, 15, 15, 15, 17, 13, 15, 15, 14, 18])
+    _larguras(ws, [12, 12, 48, 20, 22, 11, 22, 16, 22, 15, 15, 15, 15, 17, 13, 15, 15, 17, 18])
     # resumos por origem e por gerência (fórmulas sobre a tabela acima, sem contar extintos no 2027)
     r += 3
+    ia, fa = ini + LINHAS_LOGO, fim + LINHAS_LOGO      # referências absolutas não descem com o conteúdo quando o logo abre as linhas do topo
     for titulo, col, chaves in (("Resumo por origem de recursos", "H", sorted({p["origem"] for p in ps})),
                                 ("Resumo por gerência", "D", sorted({p["gerencia"] for p in ps}, key=ordem_ger_g))):
         ws.cell(row=r, column=3, value=titulo).font = Font(name="Calibri", size=13, bold=True, color=AZUL)
         r += 1
         _cab(ws, r, ["", "", titulo.split(" por ")[1].capitalize(), "", "", "", "", "", "", "Previsto 2026", "Empenhado 2026", "Executado 2026", "Saldo 2026",
-                     "Previsão de execução 31/12/2026", "% previsto de execução", "Previsto 2027", "Δ 2027 vs 2026"],
-             {10: P_26, 11: P_26, 12: P_26, 13: P_26, 14: P_PREV, 15: P_PREV, 16: P_27, 17: P_27})
+                     "Previsão de execução 31/12/2026", "% previsto de execução", "Previsto 2027", "Δ 2027 vs 2026", "Previsto 2027: ativos", "Previsto 2027: contingenciados"],
+             {10: P_26, 11: P_26, 12: P_26, 13: P_26, 14: P_PREV, 15: P_PREV, 16: P_27, 17: P_27, 18: P_27, 19: P_27})
         ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=9)
         a = r + 1
         for k in chaves:
@@ -256,19 +257,22 @@ def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, i
             for j in range(3, 18):
                 ws.cell(row=r, column=j).border = BORDA
             for j, cl in ((10, "J"), (11, "K"), (12, "L"), (14, "N"), (16, "P")):
-                cc = ws.cell(row=r, column=j, value=f"=SUMIF(${col}${ini}:${col}${fim},$C{r},{cl}${ini}:{cl}${fim})")
+                cc = ws.cell(row=r, column=j, value=f"=SUMIF(${col}${ia}:${col}${fa},$C{r},{cl}${ia}:{cl}${fa})")
                 cc.number_format = MOEDA
+            for j, status in ((18, "Ativo"), (19, "Contingenciado")):      # o previsto 2027 separado por situação: ativos x contingenciados
+                ws.cell(row=r, column=j, value=f'=SUMIFS($P${ia}:$P${fa},${col}${ia}:${col}${fa},$C{r},$R${ia}:$R${fa},"{status}")').number_format = MOEDA
+                ws.cell(row=r, column=j).border = BORDA
             ws.cell(row=r, column=13, value=f"=J{r}-L{r}").number_format = MOEDA
-            ws.cell(row=r, column=15, value=f'=IFERROR(N{r}/SUMIFS($J${ini}:$J${fim},${col}${ini}:${col}${fim},$C{r},$N${ini}:$N${fim},"<>"),"")').number_format = PCT
+            ws.cell(row=r, column=15, value=f'=IFERROR(N{r}/SUMIFS($J${ia}:$J${fa},${col}${ia}:${col}${fa},$C{r},$N${ia}:$N${fa},"<>"),"")').number_format = PCT
             ws.cell(row=r, column=17, value=f"=P{r}-J{r}").number_format = MOEDA
         r += 1
         ws.cell(row=r, column=3, value="Total")
-        for j in range(3, 18):
+        for j in range(3, 20):
             cc = ws.cell(row=r, column=j); cc.font, cc.fill, cc.border = F_NEG, P_TOT, BORDA
         ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=9)
-        for j in (10, 11, 12, 13, 14, 16, 17):
+        for j in (10, 11, 12, 13, 14, 16, 17, 18, 19):
             ws.cell(row=r, column=j, value=f"=SUM({L(j)}{a}:{L(j)}{r - 1})").number_format = MOEDA
-        ws.cell(row=r, column=15, value=f'=IFERROR(N{r}/SUMIF($N${ini}:$N${fim},"<>",$J${ini}:$J${fim}),"")').number_format = PCT
+        ws.cell(row=r, column=15, value=f'=IFERROR(N{r}/SUMIF($N${ia}:$N${fa},"<>",$J${ia}:$J${fa}),"")').number_format = PCT
         r += 3
 
 

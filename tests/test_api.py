@@ -1679,3 +1679,24 @@ def test_carga_de_centros_de_custo(client):
         c.execute("UPDATE projetos SET centro_custo='' WHERE tipo='despesa'")
         assert lcc.executar(c, gravar=True, saida=msgs.append) == 1
         assert c.execute("SELECT COUNT(*) FROM projetos WHERE centro_custo<>''").fetchone()[0] == 0
+
+
+def test_resumos_do_sumario_cobrem_todos_os_projetos(client):
+    import io, re
+    from openpyxl import load_workbook
+    entrar(client)
+    wb = load_workbook(io.BytesIO(client.get("/api/export/orcamento").content))
+    ws = wb["Sumário"]
+    ini = 7
+    fim = next(r for r in range(ini, ws.max_row + 1) if str(ws.cell(row=r, column=3).value or "").startswith("Total (conforme filtro)")) - 1
+    assert fim >= ini and ws.cell(row=ini, column=1).value and ws.cell(row=fim, column=1).value      # primeira e ultima linha de projeto
+    achou = 0
+    for row in ws.iter_rows(min_row=fim + 2):
+        for cel in row:
+            if isinstance(cel.value, str) and cel.value.startswith(("=SUMIF(", "=SUMIFS(", "=IFERROR(N")):
+                refs = re.findall(r"\$?[A-Z]+\$(\d+):\$?[A-Z]+\$(\d+)", cel.value)
+                assert refs and all((int(a), int(b)) == (ini, fim) for a, b in refs), (cel.coordinate, cel.value)
+                achou += 1
+    assert achou >= 10
+    cab = [c.value for c in ws[next(r for r in range(fim, ws.max_row) if ws.cell(row=r, column=3).value == "Origem de recursos")]]
+    assert "Previsto 2027: ativos" in cab and "Previsto 2027: contingenciados" in cab
