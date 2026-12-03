@@ -1,6 +1,8 @@
 """Rotas da API. Perfis: 'admin' vê e edita tudo; 'gestor' vê e edita só os projetos que gerencia."""
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import math
 import re
 import sqlite3
@@ -85,7 +87,34 @@ def compartilhados(c: sqlite3.Connection) -> set[str]:
     return out
 
 
+_SEM_CONTINGENCIADOS: contextvars.ContextVar[bool] = contextvars.ContextVar("sem_contingenciados", default=False)
+
+
+@contextlib.contextmanager
+def sem_contingenciados():
+    """Dentro do bloco, os projetos contingenciados saem dos quadros e somatórios de orçamento (relatório do diretor, apresentação e planilha).
+    Os orçamentos contingenciados ainda serão rediscutidos: aparecem só em uma seção própria, nunca nos totais."""
+    token = _SEM_CONTINGENCIADOS.set(True)
+    try:
+        yield
+    finally:
+        _SEM_CONTINGENCIADOS.reset(token)
+
+
+def excluindo_contingenciados() -> bool:
+    return _SEM_CONTINGENCIADOS.get()
+
+
+def ids_contingenciados(c: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in c.execute("SELECT orcamento FROM projetos WHERE contingenciado=1")}
+
+
 def proprios(c: sqlite3.Connection, u: dict, extintos: bool = False) -> set[str]:
+    ids = _proprios(c, u, extintos)
+    return ids - ids_contingenciados(c) if _SEM_CONTINGENCIADOS.get() else ids
+
+
+def _proprios(c: sqlite3.Connection, u: dict, extintos: bool = False) -> set[str]:
     """Projetos do próprio gestor, que entram nos quadros de orçamento. Os da Diretoria que ele só enxerga por concessão ou
     por ter lançado despesa ficam de fora e aparecem à parte (Outros projetos)."""
     fora = {r[0] for r in c.execute("SELECT orcamento FROM projetos WHERE fora_contabilidade=1")}      # fora da contabilidade e dos relatórios

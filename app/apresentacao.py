@@ -498,7 +498,7 @@ def _slide_atencao(prs, d, n):
     ros_esr = [i for i in cob["itens"] if i["tipo"] == "po" and "ESR" in (i["responsavel"] or "").split()]
     ros_esr_sem = [i for i in ros_esr if not i["projetos"]]
     vazios = [p for p in P if p["tipo"] == "despesa" and not p["contingenciado"] and abs(p["total_2027"]) < 0.005]
-    cont = [p for p in P if p["contingenciado"]]
+    cont = d["contingenciados"]
     s = _novo(prs, "Pontos de atenção", n)
     w, h = 4.6, 1.85
     cartoes = [
@@ -507,13 +507,34 @@ def _slide_atencao(prs, d, n):
          "ainda não têm orçamento ligado a eles." if ros_esr_sem else "todos têm projeto vinculado."),
         ("Preenchimento do planejamento", f"{sum(1 for g in ger if g.get('concluido'))} de {_pl(len(ger), 'gerência concluiu', 'gerências concluíram')}", f"{_pl(sum(v['pendencias'] for _, v in pend), 'pendência aberta', 'pendências abertas')} em {_pl(len(pend), 'projeto', 'projetos')}."),
         ("Situação dos projetos", _pl(len(cont), "contingenciado", "contingenciados"),
-         f"{_pl(len(vazios), 'projeto de despesa', 'projetos de despesa')} sem valor em 2027." + (f" {_pl(d['resumo']['extintos']['n'], 'ação extinta', 'ações extintas')} em 2027 ({mi(d['resumo']['extintos']['aprovado_2026'])} aprovados em 2026, que seguem nos totais e migram para outros projetos)." if d["resumo"]["extintos"]["n"] else "")),
+         "valores fora dos totais, em seção à parte. " + f"{_pl(len(vazios), 'projeto de despesa', 'projetos de despesa')} sem valor em 2027." + (f" {_pl(d['resumo']['extintos']['n'], 'ação extinta', 'ações extintas')} em 2027 ({mi(d['resumo']['extintos']['aprovado_2026'])} aprovados em 2026, que seguem nos totais e migram para outros projetos)." if d["resumo"]["extintos"]["n"] else "")),
     ]
     for i, (tit, grande, pequeno) in enumerate(cartoes):
         x, y = L + (i % 2) * (w + 0.2), TOPO + (i // 2) * (h + 0.2)
         _cartao(s, x, y, w, h, tit)
         _txt(s, x + 0.25, y + 0.6, w - 0.4, 0.55, grande, 20, True, LARANJA if i != 3 else NAVY, ancora=MSO_ANCHOR.MIDDLE)
         _txt(s, x + 0.25, y + 1.2, w - 0.4, 0.5, pequeno, 12, False, TEXTO)
+
+
+def _slide_contingenciadas(prs, d, n):
+    """Seção à parte: os orçamentos contingenciados ainda serão rediscutidos, então não entram em nenhum total, gráfico ou comparação."""
+    C = d["contingenciados"]
+    s = _novo(prs, "Ações contingenciadas (fora dos totais)", n)
+    if not C:
+        _txt(s, L, TOPO + 0.2, R_ - L, 0.8, "Nenhuma ação está contingenciada neste momento.", 16, False, MUDO)
+        return
+    t26, t27 = sum(p["total_2026"] for p in C), sum(p["total_2027"] for p in C)
+    _kpi_leve(s, L, TOPO, 3.0, 0.95, str(len(C)), "ações contingenciadas", "fora dos totais do plano")
+    _kpi_leve(s, 3.45, TOPO, 3.0, 0.95, mi(t27), "solicitado para 2027", "sujeito a nova discussão")
+    _kpi_leve(s, 6.6, TOPO, 3.1, 0.95, mi(t26), "aprovado em 2026", "referência")
+    mostra = sorted(C, key=lambda p: -p["total_2027"])[:8]
+    linhas = [[f"{p['orcamento']} | {corta(p['descricao'].replace('DSS-ESR-', ''), 50)}", corta(p["gerente"], 20), _ms(p["total_2026"]), _ms(p["total_2027"])] for p in mostra]
+    resto = len(C) - len(mostra)
+    _tabela(s, L, TOPO + 1.1, [4.9, 2.0, 1.2, 1.3], ["Ação", "Gerente", "2026", "2027"], linhas, ["Total das contingenciadas", "", _ms(t26), _ms(t27)], tam=9.5, alin=["l", "l", "r", "r"], alt=0.29)
+    nota = "Valores em R$ milhões. Estes orçamentos ainda serão rediscutidos e devem sofrer ajustes; não compõem nenhum total desta apresentação."
+    if resto > 0:
+        nota = f"Mais {_pl(resto, 'ação', 'ações')} no relatório. " + nota
+    _txt(s, L, BASE - 0.2, R_ - L, 0.25, nota, 10, False, MUDO, italico=True)
 
 
 def _encerramento(prs) -> None:
@@ -539,7 +560,7 @@ def gerar(c: sqlite3.Connection, u: dict) -> bytes:
     _capa(prs, agora)
     _encerramento(prs)
     n = 2
-    for f in (_slide_resumo, _slide_origem, _slide_finalidade, _slide_matriz, _slide_grupos, _slide_gerencias, _slide_projetos, _slide_mudam, _slide_receitas, _slide_financiamento, _slide_headcount, _slide_cambio, _slide_estrategia, _slide_atencao):
+    for f in (_slide_resumo, _slide_origem, _slide_finalidade, _slide_matriz, _slide_grupos, _slide_gerencias, _slide_projetos, _slide_mudam, _slide_receitas, _slide_financiamento, _slide_headcount, _slide_cambio, _slide_estrategia, _slide_atencao, _slide_contingenciadas):
         f(prs, d, n)
         n += 1
     lista = prs.slides._sldIdLst

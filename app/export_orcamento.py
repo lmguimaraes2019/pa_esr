@@ -141,6 +141,13 @@ def _informativos(u: dict, c: sqlite3.Connection) -> list[dict]:
 
 
 def gerar(u: dict, c: sqlite3.Connection) -> bytes:
+    """Os projetos contingenciados ficam fora dos totais, dos filtros e dos resumos do Sumário e dos quadros das demais abas; entram numa seção própria."""
+    cont = sorted((p for p in api.projetos(u, c) if p["contingenciado"] and not p["extinto"] and p["tipo"] != "receita"), key=lambda p: (p["origem"] or "", p["orcamento"]))
+    with api.sem_contingenciados():
+        return _gerar(u, c, cont)
+
+
+def _gerar(u: dict, c: sqlite3.Connection, cont: list[dict]) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Sumário"
@@ -149,11 +156,11 @@ def gerar(u: dict, c: sqlite3.Connection) -> bytes:
     ordem_ger = lambda g: (0 if g == "Diretoria Adjunta" else 2 if g.startswith("Sem") else 1, g)      # noqa: E731
     ps.sort(key=lambda p: (ordem_ger(p["gerencia"]), p["origem"], p["extinto"], p["descricao"]))
     info = _informativos(u, c)
-    vivos = [p for p in ps if not p["extinto"]] + [p for p in info if not p["extinto"]]
+    vivos = [p for p in ps if not p["extinto"]] + [p for p in info if not p["extinto"]] + cont
     abas = {p["orcamento"]: _nome_aba(p["orcamento"], usados) for p in vivos}
     gerado = datetime.now().strftime("%d/%m/%Y %H:%M")
 
-    _sumario(ws, ps, abas, gerado, info)
+    _sumario(ws, ps, abas, gerado, info, cont)
     _aba_viagens(wb.create_sheet("Viagens"), u, c)
     _aba_headcount(wb.create_sheet("Headcount"), u, c)
     _aba_eventos(wb.create_sheet("Eventos"), u, c)
@@ -196,7 +203,7 @@ def _prev_pct(r: int) -> str:
     return f'=IF(OR(N{r}="",J{r}=0),"",N{r}/J{r})'
 
 
-def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, info: list[dict] = ()) -> None:
+def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, info: list[dict] = (), cont: list[dict] = ()) -> None:
     _titulo(ws, "Orçamento ESR 2027: sumário das ações", f"Gerado em {gerado}. Executado = realizado de 2026 (o empenhado é informativo e não entra no saldo). "
             "Saldo 2026 = previsto menos executado. Previsão de execução = valor que o gestor informou que o projeto terá executado até 31/12/2026; % previsto = previsão ÷ previsto 2026 "
             "(vazio quando o gestor ainda não informou). Valores em R$. Use os filtros para fatiar por gerência, origem ou tipo.")
@@ -237,7 +244,19 @@ def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, i
         r += 1
     else:
         fim_info = fim
-    _larguras(ws, [12, 12, 48, 20, 22, 11, 22, 16, 22, 15, 15, 15, 15, 17, 13, 15, 15, 17, 18])
+    if cont:      # contingenciados: seção à parte, fora dos totais, dos filtros e dos resumos (os orçamentos ainda serão rediscutidos)
+        r += 3 if not info else 2
+        ws.cell(row=r, column=3, value="Ações contingenciadas: fora dos totais, dos filtros e dos resumos (orçamentos ainda serão rediscutidos e devem sofrer ajustes)").font = Font(name="Calibri", size=12, bold=True, color="7A4A00")
+        for p in cont:
+            r += 1
+            _linha(ws, r, [p["orcamento"], p["n_projeto"], p["descricao"], p["gerencia"], p["gerente"],
+                           "Novo" if p["novo"] else "Existente", FINALIDADES.get(p["finalidade"], p["finalidade"]), p["origem"], p["financiamento"] or "",
+                           p["total_2026"], p["empenhado_2026"], p["realizado_2026"], p["total_2026"] - p["realizado_2026"], p["previsao_2026"], _prev_pct(r),
+                           p["total_2027"], p["total_2027"] - p["total_2026"], "Contingenciado", p["centro_custo"] or ""],
+                   moeda=moeda, centro={1, 2, 6, 18, 19}, quebra={3, 5}, fonte=Font(name="Calibri", italic=True, color="7A4A00"), fill=P_CONT)
+            ws.cell(row=r, column=15).number_format = PCT
+        r += 1
+    _larguras(ws, [12, 12, 48, 20, 22, 11, 22, 16, 22, 15, 15, 15, 15, 17, 13, 15, 15, 14, 18])
     # resumos por origem e por gerência (fórmulas sobre a tabela acima, sem contar extintos no 2027)
     r += 3
     ia, fa = ini + LINHAS_LOGO, fim + LINHAS_LOGO      # referências absolutas não descem com o conteúdo quando o logo abre as linhas do topo
@@ -246,8 +265,8 @@ def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, i
         ws.cell(row=r, column=3, value=titulo).font = Font(name="Calibri", size=13, bold=True, color=AZUL)
         r += 1
         _cab(ws, r, ["", "", titulo.split(" por ")[1].capitalize(), "", "", "", "", "", "", "Previsto 2026", "Empenhado 2026", "Executado 2026", "Saldo 2026",
-                     "Previsão de execução 31/12/2026", "% previsto de execução", "Previsto 2027", "Δ 2027 vs 2026", "Previsto 2027: ativos", "Previsto 2027: contingenciados"],
-             {10: P_26, 11: P_26, 12: P_26, 13: P_26, 14: P_PREV, 15: P_PREV, 16: P_27, 17: P_27, 18: P_27, 19: P_27})
+                     "Previsão de execução 31/12/2026", "% previsto de execução", "Previsto 2027", "Δ 2027 vs 2026"],
+             {10: P_26, 11: P_26, 12: P_26, 13: P_26, 14: P_PREV, 15: P_PREV, 16: P_27, 17: P_27})
         ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=9)
         a = r + 1
         for k in chaves:
@@ -259,18 +278,15 @@ def _sumario(ws: Worksheet, ps: list[dict], abas: dict[str, str], gerado: str, i
             for j, cl in ((10, "J"), (11, "K"), (12, "L"), (14, "N"), (16, "P")):
                 cc = ws.cell(row=r, column=j, value=f"=SUMIF(${col}${ia}:${col}${fa},$C{r},{cl}${ia}:{cl}${fa})")
                 cc.number_format = MOEDA
-            for j, status in ((18, "Ativo"), (19, "Contingenciado")):      # o previsto 2027 separado por situação: ativos x contingenciados
-                ws.cell(row=r, column=j, value=f'=SUMIFS($P${ia}:$P${fa},${col}${ia}:${col}${fa},$C{r},$R${ia}:$R${fa},"{status}")').number_format = MOEDA
-                ws.cell(row=r, column=j).border = BORDA
             ws.cell(row=r, column=13, value=f"=J{r}-L{r}").number_format = MOEDA
             ws.cell(row=r, column=15, value=f'=IFERROR(N{r}/SUMIFS($J${ia}:$J${fa},${col}${ia}:${col}${fa},$C{r},$N${ia}:$N${fa},"<>"),"")').number_format = PCT
             ws.cell(row=r, column=17, value=f"=P{r}-J{r}").number_format = MOEDA
         r += 1
         ws.cell(row=r, column=3, value="Total")
-        for j in range(3, 20):
+        for j in range(3, 18):
             cc = ws.cell(row=r, column=j); cc.font, cc.fill, cc.border = F_NEG, P_TOT, BORDA
         ws.merge_cells(start_row=r, start_column=3, end_row=r, end_column=9)
-        for j in (10, 11, 12, 13, 14, 16, 17, 18, 19):
+        for j in (10, 11, 12, 13, 14, 16, 17):
             ws.cell(row=r, column=j, value=f"=SUM({L(j)}{a}:{L(j)}{r - 1})").number_format = MOEDA
         ws.cell(row=r, column=15, value=f'=IFERROR(N{r}/SUMIF($N${ia}:$N${fa},"<>",$J${ia}:$J${fa}),"")').number_format = PCT
         r += 3

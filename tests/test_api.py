@@ -1033,7 +1033,7 @@ def test_apresentacao_executiva(client):
     r = client.get("/api/export/apresentacao")
     assert r.status_code == 200 and "presentationml" in r.headers["content-type"]
     prs = Presentation(io.BytesIO(r.content))
-    assert len(prs.slides) == 16
+    assert len(prs.slides) == 17
     textos = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     assert "ORÇAMENTO ESR 2027" in textos and "RESUMO EXECUTIVO" in textos and "OBRIGADO" in textos
     assert sum(1 for s in prs.slides for sh in s.shapes if sh.has_chart) >= 4
@@ -1698,5 +1698,45 @@ def test_resumos_do_sumario_cobrem_todos_os_projetos(client):
                 assert refs and all((int(a), int(b)) == (ini, fim) for a, b in refs), (cel.coordinate, cel.value)
                 achou += 1
     assert achou >= 10
-    cab = [c.value for c in ws[next(r for r in range(fim, ws.max_row) if ws.cell(row=r, column=3).value == "Origem de recursos")]]
-    assert "Previsto 2027: ativos" in cab and "Previsto 2027: contingenciados" in cab
+
+
+def test_contingenciados_ficam_em_secao_propria_na_planilha(client):
+    import io
+    from openpyxl import load_workbook
+    entrar(client)
+    alvo = max((p for p in client.get("/api/projetos").json() if p["tipo"] == "despesa" and not p["extinto"]), key=lambda p: p["total_2027"])
+    assert client.patch(f"/api/projetos/{alvo['orcamento']}", json={"contingenciado": True}).status_code == 200
+    wb = load_workbook(io.BytesIO(client.get("/api/export/orcamento").content))
+    ws = wb["Sumário"]
+    fim = next(r for r in range(7, ws.max_row + 1) if str(ws.cell(row=r, column=3).value or "").startswith("Total (conforme filtro)")) - 1
+    principal = [ws.cell(row=r, column=1).value for r in range(7, fim + 1)]
+    assert alvo["orcamento"] not in principal
+    titulo = next(r for r in range(fim, ws.max_row + 1) if str(ws.cell(row=r, column=3).value or "").startswith("Ações contingenciadas"))
+    resumo = next(r for r in range(fim, ws.max_row + 1) if ws.cell(row=r, column=3).value == "Resumo por origem de recursos")
+    assert titulo < resumo and alvo["orcamento"] in [ws.cell(row=r, column=1).value for r in range(titulo, resumo)]
+    assert alvo["orcamento"] in wb.sheetnames      # a aba do projeto continua existindo
+
+
+def test_contingenciados_ficam_fora_dos_totais_do_relatorio_e_da_apresentacao(client):
+    import io
+    import zipfile
+    from pptx import Presentation
+    from app import relatorio
+    from app.db import connect
+    entrar(client)
+    alvo = max((p for p in client.get("/api/projetos").json() if p["tipo"] == "despesa" and not p["extinto"]), key=lambda p: p["total_2027"])
+    assert alvo["total_2027"] > 0
+    u = {"id": 1, "login": "gestor", "perfil": "admin", "cargo": "", "nome": "Admin"}
+    c = connect()
+    antes = relatorio.coletar(c, u)
+    assert not antes["contingenciados"]
+    assert client.patch(f"/api/projetos/{alvo['orcamento']}", json={"contingenciado": True}).status_code == 200
+    depois = relatorio.coletar(connect(), u)
+    assert abs((antes["resumo"]["total_plano"] - depois["resumo"]["total_plano"]) - alvo["total_2027"]) < 0.05      # sai do total
+    assert [p["orcamento"] for p in depois["contingenciados"]] == [alvo["orcamento"]]
+    assert alvo["orcamento"] not in [p["orcamento"] for p in depois["projetos"]]
+    xml = zipfile.ZipFile(io.BytesIO(client.get("/api/export/relatorio").content)).read("word/document.xml").decode("utf-8")
+    assert "Ações contingenciadas" in xml and alvo["orcamento"] in xml
+    prs = Presentation(io.BytesIO(client.get("/api/export/apresentacao").content))
+    textos = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
+    assert "AÇÕES CONTINGENCIADAS (FORA DOS TOTAIS)" in textos.upper()

@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import fontes, config
 from . import export_xlsx
-from .api import _arred, _conn, exige_acesso, gerencia_dos_projetos, permitidos, proprios, usuario_liberado
+from .api import _arred, _conn, exige_acesso, excluindo_contingenciados, gerencia_dos_projetos, permitidos, proprios, usuario_liberado
 from .db import MESES, NOMES_MESES, audit, tx
 
 router = APIRouter(prefix="/api/receitas")
@@ -106,7 +106,7 @@ def centros(u: dict = Depends(usuario_liberado), c: sqlite3.Connection = Depends
 def quadro_centros(c: sqlite3.Connection, meus: set, admin: bool) -> dict:
     custo = {r["orcamento"]: r for r in c.execute(
         f"""SELECT p.*, (SELECT COALESCE(SUM({SOMA}),0) FROM linhas WHERE ciclo={config.CICLO_PLANO} AND orcamento=p.orcamento) AS t_plano
-            FROM projetos p WHERE p.tipo='despesa' AND p.extinto=0""")}
+            FROM projetos p WHERE p.tipo='despesa' AND p.extinto=0""") if not (excluindo_contingenciados() and r["contingenciado"])}
     out = []
     for r in c.execute(
         f"""SELECT p.*, (SELECT COALESCE(SUM({SOMA}),0) FROM receitas WHERE ciclo={config.CICLO_PLANO} AND orcamento=p.orcamento) AS t_rec,

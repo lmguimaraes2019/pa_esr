@@ -145,7 +145,16 @@ def grafico_grupos(cats: list[str], series: list[tuple[str, list[float], str]], 
 # ---------------------------------------------------------------- coleta
 
 def coletar(c: sqlite3.Connection, u: dict) -> dict:
-    """Reúne, com as mesmas funções que alimentam as telas, tudo o que o relatório conta."""
+    """Reúne, com as mesmas funções que alimentam as telas, tudo o que o relatório conta.
+    Os projetos contingenciados ficam fora de todos os totais e vão numa seção própria (d["contingenciados"]): os orçamentos deles ainda serão rediscutidos."""
+    cont = sorted((p for p in api.projetos(u, c) if p["contingenciado"] and not p["extinto"] and p["tipo"] == "despesa"), key=lambda p: (p["origem"] or "", p["orcamento"]))
+    with api.sem_contingenciados():
+        d = _coletar(c, u)
+    d["contingenciados"] = cont
+    return d
+
+
+def _coletar(c: sqlite3.Connection, u: dict) -> dict:
     todos = api.projetos(u, c)
     projetos = [p for p in todos if not p["extinto"]]      # ações extintas não existirão no PA 2027: ficam de fora dos números
     extintos = [p for p in todos if p["extinto"]]
@@ -184,7 +193,8 @@ def _parte1(doc: Doc, d: dict) -> None:
         f"A previsão de receitas é de {mi(t['receita'])}, o que deixa o resultado do ano em {mi(t['resultado'])}.")
     doc.p("Este relatório reúne o que foi construído no planejamento anual. A primeira parte apresenta a visão geral: como o orçamento evolui de 2026 para 2027, "
           "quanto vem de receitas, de pessoas, de viagens e de eventos, e como os projetos se conectam ao Plano Operacional e ao Contrato de Gestão. "
-          "A segunda parte traz um capítulo para cada projeto, com os números, as entregas, a relação estratégica e o detalhe de cada linha de orçamento.")
+          "A segunda parte traz um capítulo para cada projeto, com os números, as entregas, a relação estratégica e o detalhe de cada linha de orçamento. "
+          "A terceira parte reúne, à parte, as ações contingenciadas: os valores delas ainda serão rediscutidos e não entram em nenhum dos totais deste relatório.")
 
     # 1.1 síntese
     doc.titulo(1, "1.1 Síntese do planejamento")
@@ -196,7 +206,7 @@ def _parte1(doc: Doc, d: dict) -> None:
         ("Headcount novo", f"{hc['totais']['posicoes']} posições", f"{mi(hc['totais']['custo_2027'])} em 2027"),
         ("Viagens", mi(vi["totais"]["plano"]), f"{vi['totais']['viagens']} viagens planejadas"),
         ("Eventos", mi(ev["totais"]["total"]), f"{ev['totais']['eventos']} eventos, {ev['totais']['pessoas']} participações"),
-        ("Projetos", str(len(P)), f"{sum(1 for p in P if p['novo'])} novos, {sum(1 for p in P if p['contingenciado'])} contingenciados"),
+        ("Projetos", str(len(P)), f"{sum(1 for p in P if p['novo'])} novos"),
     ])
     st = r["linhas_status"]
     tot_l = sum(st.values()) or 1
@@ -414,10 +424,10 @@ def _parte1(doc: Doc, d: dict) -> None:
     doc.tabela(["Premissa", "Valor", "Descrição"], [[p["chave"], str(p["valor"]).replace(".", ","), p["descricao"]] for p in d["premissas"]],
                [2700, 1100, 5838], alin=["left", "right", "left"], legenda="Premissas do planejamento.")
     esp = [("Ações extintas (sem orçamento próprio em 2027; as entregas e os valores de 2026 migram para outros projetos, e o aprovado e o executado de 2026 continuam nos totais)", d["extintos"]),
-           ("Projetos novos em 2027", [p for p in P if p["novo"]]), ("Projetos contingenciados (sem exportação para o PMO)", [p for p in P if p["contingenciado"]]),
+           ("Projetos novos em 2027", [p for p in P if p["novo"]]),
            ("Projetos replicados de 2026 para 2027", [p for p in P if p["replicado_para"]]),
            ("Projetos de despesa sem nenhum valor em 2027 (constam neste relatório, mas não vão na planilha do PMO)",
-            [p for p in P if p["tipo"] == "despesa" and not p["contingenciado"] and abs(p["total_2027"]) < 0.005])]
+            [p for p in P if p["tipo"] == "despesa" and abs(p["total_2027"]) < 0.005])]
     for nome, lista in esp:
         if lista:
             doc.p(f"**{nome}:** " + "; ".join(f"{p['orcamento']} ({corta(p['descricao'], 50)})" for p in lista) + ".")
@@ -616,9 +626,39 @@ def _parte2(doc: Doc, d: dict) -> None:
         _projeto(doc, d, p)
 
 
+def _parte3(doc: Doc, d: dict) -> None:
+    """Ações contingenciadas: seção à parte. Os valores NÃO entram em nenhum total, sumário ou comparação das partes anteriores."""
+    C = d["contingenciados"]
+    doc.divisoria("3", "Ações contingenciadas", "fora dos totais")
+    if not C:
+        doc.lead("Nenhuma ação está contingenciada neste momento.")
+        return
+    t26, t27 = sum(p["total_2026"] for p in C), sum(p["total_2027"] for p in C)
+    doc.lead(f"{_plural(len(C), 'ação está contingenciada', 'ações estão contingenciadas')}. Os orçamentos dela ainda serão rediscutidos e devem sofrer ajustes, "
+             "por isso os valores abaixo não compõem nenhum dos totais, sumários ou comparações deste relatório: aparecem somente aqui.")
+    doc.titulo(1, "3.1 Panorama das ações contingenciadas")
+    doc.indicadores([("Ações contingenciadas", str(len(C)), "fora dos totais do plano"),
+                     ("Valor solicitado para 2027", mi(t27), "sujeito a nova discussão"),
+                     ("Aprovado em 2026", mi(t26), "referência, não compõe o aprovado do plano")])
+    doc.titulo(1, "3.2 Ações e valores")
+    doc.tabela(["Orçamento", "Projeto", "Gerente", "Origem", "2026", "2027 solicitado"],
+               [[p["orcamento"], corta(p["descricao"], 52), corta(p["gerente"], 22), corta(p["origem"] or "-", 20), n0(p["total_2026"]), n0(p["total_2027"])] for p in C],
+               [1100, 3500, 1700, 1400, 1000, 938], total=["Total das contingenciadas", "", "", "", n0(t26), n0(t27)], alin=["left", "left", "left", "left", "right", "right"],
+               legenda="Ações contingenciadas, em R$. Valores fora dos totais do plano.")
+    por_origem: dict[str, float] = {}
+    for p in C:
+        por_origem[p["origem"] or "Sem origem"] = por_origem.get(p["origem"] or "Sem origem", 0) + p["total_2027"]
+    if len(por_origem) > 1:
+        doc.p("**Valor solicitado para 2027, por origem de recurso:** " + "; ".join(f"{o}: {mi(v)}" for o, v in sorted(por_origem.items(), key=lambda kv: -kv[1])) + ".")
+    for p in C:
+        if p.get("detalhe"):
+            doc.p(f"**{p['orcamento']} | {corta(p['descricao'], 70)}.** {p['detalhe']}")
+
+
 def gerar(c: sqlite3.Connection, u: dict) -> bytes:
     dados = coletar(c, u)
     doc = Doc()
     _parte1(doc, dados)
     _parte2(doc, dados)
+    _parte3(doc, dados)
     return montar(doc, "Planejamento Anual 2027", "Para o Diretor Executivo", "PLANEJAMENTO ANUAL 2027", "ESCOLA SUPERIOR DE REDES")
