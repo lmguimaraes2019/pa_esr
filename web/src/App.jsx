@@ -12,6 +12,7 @@ import Execucao from "./Execucao.jsx";
 import Exposicao from "./Exposicao.jsx";
 import Relatorios from "./Relatorios.jsx";
 import { Premissas, Usuarios, Auditoria, Realizado, Referencias } from "./Admin.jsx";
+import { ValidacaoPO } from "./ValidacaoPO.jsx";
 
 export default function App() {
   const [user, setUser] = useState(undefined);
@@ -31,7 +32,7 @@ export default function App() {
   if (user.trocar_senha) return <TrocarSenha obrigatoria onFeito={carregar} />;
 
   const admin = user.perfil === "admin";
-  const ADMIN = [["premissas", "Premissas"], ["realizado", "Realizado 2026"], ["referencias", "Tabelas de referência"], ["usuarios", "Usuários"], ["auditoria", "Histórico"]];
+  const ADMIN = [["premissas", "Premissas"], ["realizado", "Realizado 2026"], ["referencias", "Tabelas de referência"], ["validacaopo", "Validação do PO"], ["usuarios", "Usuários"], ["auditoria", "Histórico"]];
   const ETAPAS = [["projetos", "Despesas"], ["receitas", "Receitas"], ["viagens", "Viagens"], ["eventos", "Eventos"], ["headcount", "Headcount"], ["exposicao", "Exposição ao dólar"], ["execucao", "Execução 2026"]];
   const emPlano = ETAPAS.some(([k]) => k === aba);
   const emAdmin = ADMIN.some(([k]) => k === aba);
@@ -67,6 +68,7 @@ export default function App() {
         {admin && aba === "premissas" && <Premissas />}
         {admin && aba === "realizado" && <Realizado />}
         {admin && aba === "referencias" && <Referencias />}
+        {admin && aba === "validacaopo" && <ValidacaoPO />}
         {admin && aba === "usuarios" && <Usuarios />}
         {admin && aba === "auditoria" && <Auditoria />}
       </main>

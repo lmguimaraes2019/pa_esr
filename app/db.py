@@ -181,6 +181,27 @@ CREATE TABLE IF NOT EXISTS projeto_estrategia (
     PRIMARY KEY (orcamento, estrategia_id)
 );
 
+-- orçamentos que cada RO do PO declara (um bloco por orçamento, até cinco por RO), lidos das planilhas do detalhamento do PO
+CREATE TABLE IF NOT EXISTS po_orcamentos (
+    ro TEXT NOT NULL,                  -- código do RO, ex. 7.1.1
+    bloco INTEGER NOT NULL,            -- 1 a 5 (o 1 é o orçamento principal)
+    diretriz TEXT NOT NULL DEFAULT '',
+    re TEXT NOT NULL DEFAULT '',
+    origem TEXT NOT NULL DEFAULT '',
+    financiador TEXT NOT NULL DEFAULT '',
+    termo_aditivo TEXT NOT NULL DEFAULT '',
+    situacao TEXT NOT NULL DEFAULT '',
+    ploa TEXT NOT NULL DEFAULT '',
+    pac TEXT NOT NULL DEFAULT '',
+    programa TEXT NOT NULL DEFAULT '',
+    cc_papel TEXT NOT NULL DEFAULT '',   -- PO, PS ou Ainda sem CC
+    cc_codigo TEXT NOT NULL DEFAULT '',
+    arquivo TEXT NOT NULL DEFAULT '',
+    importado_em TEXT NOT NULL DEFAULT (datetime('now')),
+    importado_por TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (ro, bloco)
+);
+
 -- entregas previstas de cada projeto em 2027, com prazo, KPI próprio e vínculo com o PO e o CG
 CREATE TABLE IF NOT EXISTS entregas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

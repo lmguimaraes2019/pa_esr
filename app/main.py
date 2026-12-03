@@ -19,6 +19,7 @@ from .api_headcount import router as headcount_router
 from .api_planejamento import router as planejamento_router
 from .api_referencias import router as referencias_router
 from .api_entregas import router as entregas_router
+from .api_po import router as po_router
 from .api_replicar import router as replicar_router
 from .api_execucao import router as execucao_router
 from .api_outros import router as outros_router
@@ -75,6 +76,7 @@ app.include_router(headcount_router)
 app.include_router(planejamento_router)
 app.include_router(referencias_router)
 app.include_router(entregas_router)
+app.include_router(po_router)
 app.include_router(replicar_router)
 app.include_router(financiamento_router)
 app.include_router(execucao_router)

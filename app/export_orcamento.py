@@ -17,7 +17,8 @@ from openpyxl.utils import get_column_letter as L
 from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.worksheet.worksheet import Worksheet
 
-from . import api, api_eventos, api_exposicao, api_headcount, api_viagens, config, equipamentos
+from . import api, api_eventos, api_exposicao, api_headcount, api_viagens, config, equipamentos, estrategia, fontes
+from . import po as po_mod
 from .db import MESES, NOMES_MESES
 
 AZUL, LARANJA, CINZA = "0B2E59", "E87722", "5B6573"
@@ -167,11 +168,12 @@ def _gerar(u: dict, c: sqlite3.Connection, cont: list[dict]) -> bytes:
     _aba_equipamentos(wb.create_sheet("Equipamentos TIC"), u, c)
     _aba_receitas(wb.create_sheet("Receitas"), ps, c)
     _aba_exposicao(wb.create_sheet("Exposição cambial"), u, c)
+    _aba_alinhamento(wb.create_sheet("Alinhamento estratégico"), {p["orcamento"]: p for p in vivos}, c)
     for p in vivos:
         _aba_projeto(wb.create_sheet(abas[p["orcamento"]]), p, c)
     ws.sheet_properties.tabColor = AZUL
     for nome, cor in (("Viagens", LARANJA), ("Headcount", LARANJA), ("Eventos", LARANJA), ("Equipamentos TIC", LARANJA), ("Receitas", "2F9E6F"),
-                      ("Exposição cambial", "2F9E6F")):
+                      ("Exposição cambial", "2F9E6F"), ("Alinhamento estratégico", "7B5EA7")):
         wb[nome].sheet_properties.tabColor = cor
     for w in wb.worksheets:      # logo da ESR, impressão em paisagem e uma página de largura
         _logo(w)
@@ -519,3 +521,75 @@ def _aba_exposicao(ws: Worksheet, u: dict, c: sqlite3.Connection) -> None:
     _fecha(ws, r, [17, 18, 19, 20], 5, "Nenhuma compra em moeda estrangeira lançada.")
     _larguras(ws, [12, 34, 11, 10, 11, 20, 10, 22, 40, 22, 22, 14, 20, 11, 14, 8, 15, 15, 15, 17])
     ws.freeze_panes = "C5"
+
+
+# ---------------------------------------------------------------- alinhamento estratégico
+
+def _aba_alinhamento(ws: Worksheet, meta: dict[str, dict], c: sqlite3.Connection) -> None:
+    """Conexões estratégicas: Diretriz > RE > RO (e o indicador do CG) ligados aos orçamentos, pelo app e pelo detalhamento do PO.
+    Sem somatórios: o mesmo orçamento pode servir a mais de um RO. Contingenciados aparecem sem valor."""
+    _titulo(ws, "Alinhamento estratégico: Diretriz, RE, RO e orçamentos",
+            "Cada linha liga um RO do Plano Operacional a um orçamento. Vínculo: App = feito no app; PO = declarado no detalhamento do PO pelo centro de custo; Ambos = nos dois. "
+            "Um orçamento pode aparecer em mais de um RO, por isso não há totais. Ações contingenciadas aparecem sem valor. Valores em R$.")
+    cols = ["Diretriz", "RE", "RO", "Resultado operacional (RO)", "Indicador do CG", "Orçamento", "Projeto", "Gerência", "Gerente", "Origem de recursos", "Situação",
+            "Previsto 2027", "Vínculo", "Centro de custo (PCO)", "Origem no PO", "Situação do recurso no PO"]
+    _cab(ws, 4, cols, {12: P_27})
+    cat = estrategia.arvore(c)
+    por_id = {x["id"]: x for x in cat}
+    num = estrategia.numero
+    diretriz = {num(x["codigo"]): x["descricao"] for x in cat if x["tipo"] == "diretriz"}
+    res = {num(x["codigo"]): x["descricao"] for x in cat if x["tipo"] == "re"}
+    cg = {num(x["codigo"]): x for x in cat if x["tipo"] == "cg"}
+    projs = {p["orcamento"]: p for p in po_mod.projetos_app(c)}
+    por_cc = {po_mod.chave_cc(p["centro_custo"]): p for p in projs.values() if p["centro_custo"]}
+    app: dict[str, set[str]] = {}      # RO -> orçamentos vinculados no app
+    for o, eid in list(c.execute("SELECT orcamento, estrategia_id FROM projeto_estrategia")) + list(
+            c.execute("SELECT e.orcamento, x.estrategia_id FROM entrega_estrategia x JOIN entregas e ON e.id=x.entrega_id")):
+        x = por_id.get(eid)
+        if x and x["tipo"] == "po":
+            app.setdefault(num(x["codigo"]), set()).add(o)
+    do_po: dict[str, dict[str, dict]] = {}      # RO -> orçamento -> bloco do PO
+    for b in c.execute("SELECT * FROM po_orcamentos WHERE cc_codigo<>'' ORDER BY ro, bloco"):
+        p = por_cc.get(po_mod.chave_cc(b["cc_codigo"]))
+        if p:
+            do_po.setdefault(b["ro"], {}).setdefault(p["orcamento"], dict(b))
+    r, ligados, ros_vazios = 4, set(), 0
+    for x in (y for y in cat if y["tipo"] == "po"):
+        ro = num(x["codigo"])
+        orcs = sorted(app.get(ro, set()) | set(do_po.get(ro, {})))
+        ind = cg.get(num(x["indicador"])) if num(x["indicador"]) else None
+        base = [num(x["codigo"]).split(".")[0] + " " + diretriz.get(num(x["codigo"]).split(".")[0], ""), ".".join(ro.split(".")[:2]) + " " + res.get(".".join(ro.split(".")[:2]), ""),
+                ro, x["descricao"], f"{num(ind['codigo'])} {ind['descricao']}" if ind else ""]
+        if not orcs:
+            ros_vazios += 1
+            r += 1
+            _linha(ws, r, base + ["", "", "", "", "", "Sem orçamento vinculado", None, "", "", "", ""], centro={3, 6}, quebra={1, 2, 4, 5}, fonte=F_NOTA)
+            continue
+        for o in orcs:
+            p, m, b = projs.get(o), meta.get(o) or {}, do_po.get(ro, {}).get(o)
+            if not p or p["extinto"]:
+                continue
+            ligados.add(o)
+            situ = "Contingenciado" if p["contingenciado"] else "Ativo"
+            fonte = "Ambos" if o in app.get(ro, set()) and b else "App" if o in app.get(ro, set()) else "PO"
+            r += 1
+            _linha(ws, r, base + [o, p["descricao"], m.get("gerencia", ""), p["gerente"], fontes.origem_diretriz(p["origem"], bool(p["asrnp_conv"])), situ,
+                                  None if p["contingenciado"] else round(p["plano"], 2), fonte, p["centro_custo"] or "",
+                                  b["origem"] if b else "", b["situacao"] if b else ""],
+                   moeda={12}, centro={3, 6, 11, 13, 14}, quebra={1, 2, 4, 5, 7, 8, 9})
+    sem = [p for p in projs.values() if p["orcamento"] not in ligados and not p["extinto"] and not p["fora_contabilidade"] and (p["plano"] > 0.005 or p["contingenciado"])]
+    for p in sorted(sem, key=lambda p: p["orcamento"]):
+        m = meta.get(p["orcamento"]) or {}
+        r += 1
+        _linha(ws, r, ["", "", "", "", "", p["orcamento"], p["descricao"], m.get("gerencia", ""), p["gerente"], fontes.origem_diretriz(p["origem"], bool(p["asrnp_conv"])),
+                       "Contingenciado" if p["contingenciado"] else "Ativo", None if p["contingenciado"] else round(p["plano"], 2), "Sem vínculo com RO", p["centro_custo"] or "", "", ""],
+               moeda={12}, centro={6, 11, 13, 14}, quebra={7, 8, 9}, fonte=F_NOTA)
+    if r == 4:
+        ws["A5"] = "Nenhum RO cadastrado. Envie o detalhamento do PO em Administração > Validação do PO."
+        ws["A5"].font = F_NOTA
+    else:
+        ws.auto_filter.ref = f"A4:{L(len(cols))}{r}"
+    ws["A3"] = f"{len(ligados)} orçamentos ligados a ROs; {ros_vazios} ROs sem orçamento; {len(sem)} orçamentos sem vínculo com RO."
+    ws["A3"].font = F_NEG
+    _larguras(ws, [28, 28, 8, 46, 34, 12, 34, 22, 20, 22, 15, 15, 12, 17, 22, 22])
+    ws.freeze_panes = "G5"

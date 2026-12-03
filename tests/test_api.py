@@ -1740,3 +1740,70 @@ def test_contingenciados_ficam_fora_dos_totais_do_relatorio_e_da_apresentacao(cl
     prs = Presentation(io.BytesIO(client.get("/api/export/apresentacao").content))
     textos = " ".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
     assert "AÇÕES CONTINGENCIADAS (FORA DOS TOTAIS)" in textos.upper()
+
+
+def _planilha_po(cc_a="0030000099001", cc_b="0000000000000"):
+    """Detalhamento do PO mínimo: diretriz 7, RE 7.1, dois ROs (o 7.1.2 sem orçamento declarado)."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "RE 7.1"
+    ws.append(["RE 7.1 · Formação"])
+    ws.append(["Líder: Fulana"])
+    ws.append(["ID RO", "▸ Enunciado", "▸ Objetivo · para quê", "▸ Métrica", "▸ Indicador QIM", "▸ Conclusão", "▸ Responsável candidato · quem", "▸ Origem 1",
+               "▸ Financiador / fonte da receita 1", "▸ Termo aditivo 1", "▸ Orçamento 1 · código PCO", "▸ Origem 2", "▸ Orçamento 2 · código PCO"])
+    ws.append(["SGE · não editar"] + ["obrigatório"] * 12)
+    ws.append(["7.1.1", "Formar pessoas", "Objetivo", "100 vagas", "", "Q4", "Resp", "CG/Fomento Ordinário", "não se aplica", "", cc_a, "AsRNP", cc_b])
+    ws.append(["7.1.2", "Outro RO", "Objetivo", "1", "", "Q4", "Resp", "", "", "", "", "", ""])
+    import io
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def test_validacao_do_po(client):
+    entrar(client)
+    assert client.get("/api/po/validacao").json()["carregado"] is False
+    orc = next(p for p in client.get("/api/projetos").json() if p["tipo"] == "despesa")["orcamento"]
+    assert client.patch(f"/api/projetos/{orc}", json={"centro_custo": "0030000099001"}).status_code == 200
+    dados = _planilha_po()
+    sim = client.post("/api/po/importar?simular=true", files=[("arquivos", ("RNP-PO-2027-Detalhamento-Diretriz-07.xlsx", dados))]).json()
+    assert sim["simulacao"] and sim["arquivos"][0]["blocos"] == 2 and sim["arquivos"][0]["com_cc"] == 2
+    assert client.get("/api/po/validacao").json()["carregado"] is False      # simular não grava
+    assert client.post("/api/po/importar?simular=false", files=[("arquivos", ("RNP-PO-2027-Detalhamento-Diretriz-07.xlsx", dados))]).status_code == 200
+    v = client.get("/api/po/validacao").json()
+    assert v["carregado"] and v["diretrizes"] == ["7"] and v["blocos"] == 2
+    tipos = {(p["tipo"], p["ro"]) for p in v["problemas"]}
+    assert ("cc_inexistente", "7.1.1") in tipos                       # o segundo bloco aponta para um centro de custo que nenhum projeto tem
+    assert ("ro_sem_orcamento", "7.1.2") in tipos
+    assert ("vinculo_a_criar", "7.1.1") in tipos
+    assert any(l["orc_app"] == orc for l in v["linhas"])
+    assert client.get("/api/po/arquivos").json()[0]["blocos"] == 2
+    # aplicar cria o vínculo e a validação deixa de sugeri-lo; reenviar a diretriz substitui os blocos
+    criados = client.post("/api/po/aplicar-vinculos").json()["criados"]
+    assert {"orcamento": orc, "ro": "7.1.1"} in criados
+    assert client.post("/api/po/aplicar-vinculos").json()["criados"] == []
+    assert ("vinculo_a_criar", "7.1.1") not in {(p["tipo"], p["ro"]) for p in client.get("/api/po/validacao").json()["problemas"]}
+    client.post("/api/po/importar?simular=false", files=[("arquivos", ("v2.xlsx", _planilha_po(cc_b="")))])
+    assert client.get("/api/po/validacao").json()["blocos"] == 2
+    # planilha fora do formato é recusada
+    assert client.post("/api/po/importar?simular=true", files=[("arquivos", ("x.xlsx", _xlsx([["a", "b"], [1, 2]])))]).status_code == 422
+
+
+def test_aba_alinhamento_estrategico(client):
+    import io
+    import openpyxl
+    entrar(client)
+    orc = next(p for p in client.get("/api/projetos").json() if p["tipo"] == "despesa")["orcamento"]
+    client.patch(f"/api/projetos/{orc}", json={"centro_custo": "0030000099001"})
+    client.post("/api/po/importar?simular=false", files=[("arquivos", ("po.xlsx", _planilha_po()))])
+    r = client.get("/api/export/orcamento")
+    assert r.status_code == 200
+    wb = openpyxl.load_workbook(io.BytesIO(r.content))
+    assert "Alinhamento estratégico" in wb.sheetnames
+    ws = wb["Alinhamento estratégico"]
+    linhas = [[c.value for c in row] for row in ws.iter_rows(min_row=5)]
+    ros = [l for l in linhas if l[2] == "7.1.1"]
+    assert ros and ros[0][5] == orc and ros[0][12] == "PO"
+    assert any(l[2] == "7.1.2" and l[12] == "Sem orçamento vinculado" for l in linhas if len(l) > 12) or any("Sem orçamento vinculado" in str(l) for l in linhas)
+    assert len(wb["Alinhamento estratégico"]._images) == 1

@@ -117,8 +117,8 @@ def _ler_po(nome: str, dados: bytes) -> list[dict] | None:
     saida: dict[tuple, dict] = {}
     achou = False
     for g in _grades(nome, dados):
-        h = next((i for i, l in enumerate(g) if any(_n(x) == "idro" for x in l)), None)
-        if h is None:
+        h = next((i for i, l in enumerate(g) if any(_n(x) == "idro" for x in l) and any(_n(x).startswith("enunciado") for x in l)), None)
+        if h is None:      # abas sem a coluna 'Enunciado' (orientações, resumo, comentários) não trazem ROs
             continue
         achou = True
         lider, titulos = "", {}
